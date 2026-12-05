@@ -1,7 +1,5 @@
 package ru.sut.udptest.stats;
-
 import ru.sut.udptest.protocol.TestPacket;
-
 import java.util.Arrays;
 import java.util.BitSet;
 
@@ -13,10 +11,11 @@ public final class StatsCollector {
 
     private static final long BUCKET_US = 50_000;
     private static final int BUCKETS = (int) (RATE_WINDOW_US / BUCKET_US);
+    private static final int SLOTS = BUCKETS + 1;
 
     private final BitSet seen = new BitSet(DUP_WINDOW);
-    private final long[] bucketId = new long[BUCKETS];
-    private final long[] bucketBytes = new long[BUCKETS];
+    private final long[] bucketId = new long[SLOTS];
+    private final long[] bucketBytes = new long[SLOTS];
 
     private boolean hasSession;
     private int sessionId;
@@ -58,7 +57,7 @@ public final class StatsCollector {
             sessionId = p.getSessionId();
         }
         if (p.isFin()) {
-            if (p.getTotalSent() > MAX_SEQ + 1) {
+            if (p.getTotalSent() < 0 || p.getTotalSent() > MAX_SEQ + 1) {
                 rejected++;
                 return;
             }
@@ -66,7 +65,7 @@ public final class StatsCollector {
             return;
         }
         long seq = p.getSeq();
-        if (seq > MAX_SEQ) {
+        if (seq < 0 || seq > MAX_SEQ) {
             rejected++;
             return;
         }
@@ -99,7 +98,7 @@ public final class StatsCollector {
                 seen.clear();
             } else {
                 for (long s = maxSeq + 1; s < seq; s++) {
-                    seen.clear(index(s));             // освобождаем места пропущенных номеров
+                    seen.clear(index(s));
                 }
             }
             seen.set(index(seq));
@@ -126,7 +125,7 @@ public final class StatsCollector {
 
     private void addToBucket(long recvUs, int length) {
         long id = Math.floorDiv(recvUs, BUCKET_US);
-        int i = (int) Math.floorMod(id, BUCKETS);
+        int i = (int) Math.floorMod(id, SLOTS);
         if (bucketId[i] != id) {
             bucketId[i] = id;
             bucketBytes[i] = 0;
@@ -137,7 +136,7 @@ public final class StatsCollector {
     private long bytesInRateWindow(long nowUs) {
         long current = Math.floorDiv(nowUs, BUCKET_US);
         long sum = 0;
-        for (int i = 0; i < BUCKETS; i++) {
+        for (int i = 0; i < SLOTS; i++) {
             if (bucketId[i] >= current - BUCKETS && bucketId[i] < current) {
                 sum += bucketBytes[i];
             }

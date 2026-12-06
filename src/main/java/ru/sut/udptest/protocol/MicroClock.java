@@ -10,7 +10,6 @@ public final class MicroClock {
     private MicroClock() {
     }
 
-    /** Текущее время в микросекундах. Значения никогда не уменьшаются. */
     public static long nowUs() {
         return BASE_US + (System.nanoTime() - BASE_NANOS) / 1_000;
     }

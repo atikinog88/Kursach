@@ -1,4 +1,105 @@
 package ru.sut.udptest.net;
 
-public class UdpSender {
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import ru.sut.udptest.protocol.TestPacket;
+import ru.sut.udptest.config.TestConfig;
+
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.security.SecureRandom;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+
+public final class UdpSender implements Runnable {
+
+    private static final Logger log = LogManager.getLogger(UdpSender.class);
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static final long NANOS_PER_SECOND = 1_000_000_000L;
+    private static final long PARK_THRESHOLD_NS = 1_000_000L;
+    private static final long PARK_MARGIN_NS = 500_000L;
+
+    private final TestConfig config;
+    private final LongSupplier clockUs;
+    private final Consumer<Throwable> onError;
+    private final int sessionId = RANDOM.nextInt();
+    private final AtomicLong sent = new AtomicLong();
+    private volatile boolean running = true;
+
+    public UdpSender(TestConfig config, LongSupplier clockUs, Consumer<Throwable> onError) {
+        this.config = Objects.requireNonNull(config, "config");
+        this.clockUs = Objects.requireNonNull(clockUs, "clockUs");
+        this.onError = Objects.requireNonNull(onError, "onError");
+    }
+
+    @Override
+    public void run() {
+        try (DatagramSocket socket = new DatagramSocket()) {
+            InetAddress address = InetAddress.getByName(config.host());
+            byte[] buf = new byte[config.packetSize()];
+            DatagramPacket dp = new DatagramPacket(buf, buf.length, address, config.port());
+            log.info("Начало отправки: {}:{}, {} байт, {} пакетов/с, {} с, сессия {}",
+                    config.host(), config.port(), config.packetSize(),
+                    config.rate(), config.durationSec(), sessionId);
+
+            long count = sendData(socket, dp, buf);
+
+            TestPacket.fin(sessionId, count, clockUs.getAsLong(), count).encode(buf);
+            dp.setLength(TestPacket.HEADER_SIZE);
+            socket.send(dp);
+            log.info("Отправка завершена, отправлено пакетов: {}", count);
+        } catch (IOException | RuntimeException e) {
+            log.error("Ошибка в потоке отправки", e);
+            onError.accept(e);
+        } finally {
+            running = false;
+        }
+    }
+
+    private long sendData(DatagramSocket socket, DatagramPacket dp, byte[] buf) throws IOException {
+        long intervalNs = config.rate() > 0 ? NANOS_PER_SECOND / config.rate() : 0;
+        long start = System.nanoTime();
+        long deadline = start + config.durationSec() * NANOS_PER_SECOND;
+        long nextSend = start;
+        long seq = 0;
+
+        while (running) {
+            long now = System.nanoTime();
+            if (now - deadline >= 0) {
+                break;
+            }
+            if (intervalNs > 0) {
+                long wait = nextSend - now;
+                if (wait > 0) {
+                    pause(wait);
+                    continue;
+                }
+                nextSend += intervalNs;
+            }
+            TestPacket.data(sessionId, seq, clockUs.getAsLong()).encode(buf);
+            socket.send(dp);
+            seq++;
+            sent.set(seq);
+        }
+        return seq;
+    }
+
+    private static void pause(long nanos) {
+        if (nanos > PARK_THRESHOLD_NS) {
+            LockSupport.parkNanos(nanos - PARK_MARGIN_NS);
+        } else {
+            Thread.onSpinWait();
+        }
+    }
+
+    public void stop()          { running = false; }
+    public boolean isRunning()  { return running; }
+    public long getSentCount()  { return sent.get(); }
+    public int getSessionId()   { return sessionId; }
 }

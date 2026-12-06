@@ -1,5 +1,6 @@
 package ru.sut.udptest.stats;
 import ru.sut.udptest.protocol.TestPacket;
+
 import java.util.Arrays;
 import java.util.BitSet;
 
@@ -51,20 +52,20 @@ public final class StatsCollector {
         if (p == null || length < TestPacket.HEADER_SIZE) {
             return;
         }
-        if (!hasSession || p.getSessionId() != sessionId) {
+        if (!hasSession || p.sessionId() != sessionId) {
             clearCounters();
             hasSession = true;
-            sessionId = p.getSessionId();
+            sessionId = p.sessionId();
         }
         if (p.isFin()) {
-            if (p.getTotalSent() < 0 || p.getTotalSent() > MAX_SEQ + 1) {
+            if (p.totalSent() < 0 || p.totalSent() > MAX_SEQ + 1) {
                 rejected++;
                 return;
             }
-            finTotal = p.getTotalSent();
+            finTotal = p.totalSent();
             return;
         }
-        long seq = p.getSeq();
+        long seq = p.seq();
         if (seq < 0 || seq > MAX_SEQ) {
             rejected++;
             return;
@@ -73,7 +74,7 @@ public final class StatsCollector {
             return;
         }
 
-        double delay = (double) recvUs - (double) p.getSendTimeUs();
+        double delay = (double) recvUs - (double) p.sendTimeUs();
         if (received > 0) {
             double d = Math.abs(delay - lastDelayUs);
             jitterUs += (d - jitterUs) / 16.0;

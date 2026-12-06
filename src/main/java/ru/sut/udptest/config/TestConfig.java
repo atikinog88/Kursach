@@ -1,19 +1,20 @@
 package ru.sut.udptest.config;
+
 import java.util.regex.Pattern;
 
 public record TestConfig(String host, int port, int packetSize, int rate, int durationSec) {
 
     public static final int MIN_PACKET_SIZE = 64;
-    public static final int MAX_PACKET_SIZE = 65_507;   // 65 535 − 20 (IP) − 8 (UDP)
+    public static final int MAX_PACKET_SIZE = 65_507;
     public static final int MAX_RATE = 1_000_000;
     public static final int MAX_DURATION_SEC = 3_600;
     public static final int MAX_HOST_LENGTH = 253;
 
-    static final String HOST_ERROR = "Укажите IP-адрес или имя узла получателя";
-    static final String PORT_ERROR = "Порт должен быть целым числом от 1 до 65535";
-    static final String SIZE_ERROR = "Размер пакета должен быть от 64 до 65507 байт";
-    static final String RATE_ERROR = "Частота должна быть от 0 до 1000000 пакетов/с (0 — максимум)";
-    static final String DURATION_ERROR = "Длительность должна быть от 1 до 3600 с";
+    public static final String HOST_ERROR = "Укажите IP-адрес или имя узла получателя";
+    public static final String PORT_ERROR = "Порт должен быть целым числом от 1 до 65535";
+    public static final String SIZE_ERROR = "Размер пакета должен быть от 64 до 65507 байт";
+    public static final String RATE_ERROR = "Частота должна быть от 0 до 1000000 пакетов/с (0 — максимум)";
+    public static final String DURATION_ERROR = "Длительность должна быть от 1 до 3600 с";
 
     private static final Pattern HOST_PATTERN = Pattern.compile("[A-Za-z0-9.:\\-]+");
 
@@ -38,6 +39,12 @@ public record TestConfig(String host, int port, int packetSize, int rate, int du
                 parseInt(size, SIZE_ERROR),
                 parseInt(rate, RATE_ERROR),
                 parseInt(duration, DURATION_ERROR));
+    }
+
+    public static int parsePort(String text) {
+        int port = parseInt(text, PORT_ERROR);
+        check(port, 1, 65_535, PORT_ERROR);
+        return port;
     }
 
     private static int parseInt(String text, String error) {

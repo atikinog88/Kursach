@@ -6,6 +6,7 @@ import ru.sut.udptest.protocol.TestPacket;
 import ru.sut.udptest.config.TestConfig;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.SocketTimeoutException;
@@ -50,20 +51,25 @@ public final class UdpReceiver implements Runnable {
     @Override
     public void run() {
         try (DatagramSocket socket = new DatagramSocket(port)) {
-            socket.setSoTimeout(TIMEOUT_MS);
             socket.setReceiveBufferSize(SOCKET_BUFFER);
+            socket.setSoTimeout(TIMEOUT_MS);
             localPort = socket.getLocalPort();
             bound = true;
             ready.countDown();
-            log.info("Получатель слушает порт {}", localPort);
+            log.info("Приём запущен на порту {}", localPort);
             receiveLoop(socket);
+            log.info("Приём остановлен, отброшено пакетов: {}", dropped.get());
+        } catch (BindException e) {
+            log.error("Порт {} занят", port, e);
+            onError.accept(new IOException("Порт " + port + " занят", e));
         } catch (IOException | RuntimeException e) {
-            log.error("Ошибка в потоке приёма", e);
-            onError.accept(e);
+            log.error("Ошибка приёма", e);
+            if (running) {
+                onError.accept(e);
+            }
         } finally {
             running = false;
             ready.countDown();
-            log.info("Получатель остановлен, отброшено пакетов: {}", dropped.get());
         }
     }
 

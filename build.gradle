@@ -1,5 +1,7 @@
 plugins {
-    id 'java'
+    id 'application'
+    id 'org.openjfx.javafxplugin' version '0.1.0'
+    id 'org.beryx.runtime' version '2.0.1'
 }
 
 group = 'ru.sut'
@@ -9,6 +11,15 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(17)
     }
+}
+
+javafx {
+    version = '17.0.13'
+    modules = ['javafx.controls']
+}
+
+application {
+    mainClass = 'ru.sut.udptest.Launcher'
 }
 
 repositories {
@@ -35,4 +46,14 @@ tasks.withType(JavaCompile).configureEach {
 }
 tasks.withType(Javadoc).configureEach {
     options.encoding = 'UTF-8'
+}
+runtime {
+    options = ['--strip-debug', '--compress', '2', '--no-header-files', '--no-man-pages']
+    modules = ['java.base', 'java.desktop', 'java.logging', 'java.management',
+               'java.naming', 'java.scripting', 'jdk.unsupported']
+    jpackage {
+        imageName = 'UdpTester'
+        skipInstaller = true
+        jvmArgs = ['-Dfile.encoding=UTF-8']
+    }
 }

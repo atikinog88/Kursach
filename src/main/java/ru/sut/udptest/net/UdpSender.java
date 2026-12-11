@@ -44,9 +44,9 @@ public final class UdpSender implements Runnable {
             InetAddress address = InetAddress.getByName(config.host());
             byte[] buf = new byte[config.packetSize()];
             DatagramPacket dp = new DatagramPacket(buf, buf.length, address, config.port());
-            log.info("Начало отправки: {}:{}, {} байт, {} пакетов/с, {} с, сессия {}",
+            log.info("Начало отправки: {}:{}, {} байт, {} пакетов/с, {} пакетов, сессия {}",
                     config.host(), config.port(), config.packetSize(),
-                    config.rate(), config.durationSec(), sessionId);
+                    config.rate(), config.packetCount(), sessionId);
 
             long count = sendData(socket, dp, buf);
 
@@ -64,18 +64,13 @@ public final class UdpSender implements Runnable {
 
     private long sendData(DatagramSocket socket, DatagramPacket dp, byte[] buf) throws IOException {
         long intervalNs = config.rate() > 0 ? NANOS_PER_SECOND / config.rate() : 0;
-        long start = System.nanoTime();
-        long deadline = start + config.durationSec() * NANOS_PER_SECOND;
-        long nextSend = start;
+        long total = config.packetCount();
+        long nextSend = System.nanoTime();
         long seq = 0;
 
-        while (running) {
-            long now = System.nanoTime();
-            if (now - deadline >= 0) {
-                break;
-            }
+        while (running && seq < total) {
             if (intervalNs > 0) {
-                long wait = nextSend - now;
+                long wait = nextSend - System.nanoTime();
                 if (wait > 0) {
                     pause(wait);
                     continue;

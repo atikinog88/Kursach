@@ -1,6 +1,7 @@
 package ru.sut.udptest;
 
 import org.junit.jupiter.api.Test;
+import ru.sut.udptest.config.TestConfig;
 import ru.sut.udptest.protocol.TestPacket;
 import ru.sut.udptest.stats.StatsCollector;
 import ru.sut.udptest.stats.StatsSnapshot;
@@ -38,12 +39,12 @@ class UdpTestAppTest {
         StatsCollector c = new StatsCollector();
         c.onPacket(data(0, 0), 1400, 1_000);
         c.onPacket(data(1, 1_000), 1400, 2_000);
-        c.onPacket(data(3, 3_000), 1400, 4_000);   // пакет 2 потерян
+        c.onPacket(data(3, 3_000), 1400, 4_000);
 
         StatsSnapshot s = c.snapshot(4_000);
         assertEquals(3, s.received());
         assertEquals(1, s.lost());
-        assertEquals(0.0, s.jitterMs(), 1e-9);      // задержка постоянна, джиттер 0
+        assertEquals(0.0, s.jitterMs(), 1e-9);
     }
 
     @Test
@@ -55,5 +56,14 @@ class UdpTestAppTest {
         StatsSnapshot s = c.snapshot(4_000);
         assertEquals(2, s.rejected());
         assertEquals(0, s.received());
+    }
+    @Test
+    void packetCountValidated() {
+        TestConfig cfg = TestConfig.parse("127.0.0.1", "5000", "1400", "1000", "10000");
+        assertEquals(10000, cfg.packetCount());
+        assertThrows(IllegalArgumentException.class,
+                () -> TestConfig.parse("127.0.0.1", "5000", "1400", "1000", "0"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TestConfig.parse("127.0.0.1", "5000", "1400", "1000", "abc"));
     }
 }

@@ -38,7 +38,7 @@ public final class MainWindow {
     private final TextField port = new TextField("5000");
     private final TextField size = new TextField("1400");
     private final TextField rate = new TextField("1000");
-    private final TextField duration = new TextField("10");
+    private final TextField count = new TextField("10000");
     private final Button start = new Button("Старт");
     private final Button stop = new Button("Стоп");
     private final Label summary = new Label();
@@ -47,6 +47,7 @@ public final class MainWindow {
 
     private UdpSender sender;
     private UdpReceiver receiver;
+    private long senderTotal;
     private boolean localRun;
     private int receiverPort;
     private long senderDoneUs = -1;
@@ -103,7 +104,7 @@ public final class MainWindow {
         form.addRow(0, localMode, senderMode, receiverMode);
         form.addRow(1, new Label("Адрес"), host, new Label("Порт"), port);
         form.addRow(2, new Label("Размер, байт"), size, new Label("Пакетов/с (0 — макс.)"), rate);
-        form.addRow(3, new Label("Длительность, с"), duration, start, stop);
+        form.addRow(3, new Label("Количество пакетов"), count, start, stop);
         return form;
     }
 
@@ -115,7 +116,7 @@ public final class MainWindow {
         }
         size.setDisable(!sends);
         rate.setDisable(!sends);
-        duration.setDisable(!sends);
+        count.setDisable(!sends);
     }
 
     private void start() {
@@ -128,7 +129,7 @@ public final class MainWindow {
                 started = true;
             } else {
                 startSender(TestConfig.parse(host.getText(), port.getText(),
-                        size.getText(), rate.getText(), duration.getText()));
+                        size.getText(), rate.getText(), count.getText()));
                 started = true;
             }
         } catch (IllegalArgumentException e) {
@@ -143,7 +144,7 @@ public final class MainWindow {
 
     private boolean startLocal() {
         TestConfig cfg = TestConfig.parse(LOCAL_HOST, port.getText(),
-                size.getText(), rate.getText(), duration.getText());
+                size.getText(), rate.getText(), count.getText());
         startReceiver(cfg.port());
         boolean bound;
         try {
@@ -173,6 +174,7 @@ public final class MainWindow {
 
     private void startSender(TestConfig cfg) {
         senderDoneUs = -1;
+        senderTotal = cfg.packetCount();
         sender = new UdpSender(cfg, MicroClock::nowUs, this::onError);
         startThread(sender, "udp-sender");
         status.setText("Отправка на " + cfg.host() + ":" + cfg.port()
@@ -185,13 +187,17 @@ public final class MainWindow {
         t.start();
     }
 
+    private String sentText() {
+        return "Отправлено пакетов: " + sender.getSentCount() + " из " + senderTotal;
+    }
+
     private void refresh() {
         long now = MicroClock.nowUs();
 
         if (sender != null && !sender.isRunning() && senderDoneUs < 0) {
             senderDoneUs = now;
             if (receiver == null) {
-                summary.setText("Отправлено пакетов: " + sender.getSentCount());
+                summary.setText(sentText());
                 stopAll();
                 status.setText("Отправка завершена");
                 return;
@@ -199,7 +205,7 @@ public final class MainWindow {
         }
         if (receiver == null) {
             if (sender != null) {
-                summary.setText("Отправлено пакетов: " + sender.getSentCount());
+                summary.setText(sentText());
             }
             return;
         }
@@ -229,7 +235,7 @@ public final class MainWindow {
 
         String text = describe(s, receiver.getDroppedCount(), packetsPerSec);
         if (sender != null) {
-            text = "Отправлено: " + sender.getSentCount() + "\n" + text;
+            text = sentText() + "\n" + text;
         }
         summary.setText(text);
 
@@ -333,7 +339,7 @@ public final class MainWindow {
             host.setDisable(true);
             size.setDisable(true);
             rate.setDisable(true);
-            duration.setDisable(true);
+            count.setDisable(true);
         } else {
             updateFields();
         }

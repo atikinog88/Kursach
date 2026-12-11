@@ -29,6 +29,10 @@ public final class MainWindow {
     private final ChartView rateChart = new ChartView("Текущая скорость", "Мбит/с");
     private final ChartView delayChart = new ChartView("Задержка", "мс");
     private final ChartView jitterChart = new ChartView("Джиттер", "мс");
+    private final VBox charts = new VBox(5, rateChart, delayChart, jitterChart);
+    private final Label senderHint = new Label(
+            "В режиме отправителя графики не строятся.\n"
+                    + "Задержку, джиттер, скорость и потери измеряет получатель.");
 
     private final ToggleGroup mode = new ToggleGroup();
     private final RadioButton localMode = new RadioButton("Локальный тест");
@@ -49,6 +53,7 @@ public final class MainWindow {
     private UdpReceiver receiver;
     private long senderTotal;
     private boolean localRun;
+    private boolean stopRequested;
     private int receiverPort;
     private long senderDoneUs = -1;
     private long chartSession = Long.MIN_VALUE;
@@ -71,15 +76,15 @@ public final class MainWindow {
         mode.selectedToggleProperty().addListener((obs, old, now) -> updateFields());
 
         start.setOnAction(e -> start());
-        stop.setOnAction(e -> {
-            stopAll();
-            status.setText("Остановлено");
-        });
+        stop.setOnAction(e -> requestStop());
         stop.setDisable(true);
+
+        senderHint.setWrapText(true);
+        StackPane center = new StackPane(charts, senderHint);
 
         BorderPane root = new BorderPane();
         root.setTop(buildForm());
-        root.setCenter(new VBox(5, rateChart, delayChart, jitterChart));
+        root.setCenter(center);
         summary.setMinWidth(260);
         root.setRight(summary);
         root.setBottom(status);
@@ -117,6 +122,10 @@ public final class MainWindow {
         size.setDisable(!sends);
         rate.setDisable(!sends);
         count.setDisable(!sends);
+
+        boolean showCharts = !senderMode.isSelected();
+        charts.setVisible(showCharts);
+        senderHint.setVisible(!showCharts);
     }
 
     private void start() {
@@ -140,6 +149,22 @@ public final class MainWindow {
             setRunning(true);
             timer.play();
         }
+    }
+
+    /**
+     * Кнопка «Стоп». Если работает отправитель, окно не обнуляет его сразу,
+     * а ждёт завершения потока, чтобы показать итоговое число отправленных пакетов.
+     */
+    private void requestStop() {
+        if (sender != null && sender.isRunning()) {
+            sender.stop();
+            stopRequested = true;
+            stop.setDisable(true);
+            status.setText("Остановка…");
+            return;
+        }
+        stopAll();
+        status.setText("Остановлено");
     }
 
     private boolean startLocal() {
@@ -174,7 +199,9 @@ public final class MainWindow {
 
     private void startSender(TestConfig cfg) {
         senderDoneUs = -1;
+        stopRequested = false;
         senderTotal = cfg.packetCount();
+        summary.setText("");
         sender = new UdpSender(cfg, MicroClock::nowUs, this::onError);
         startThread(sender, "udp-sender");
         status.setText("Отправка на " + cfg.host() + ":" + cfg.port()
@@ -197,9 +224,11 @@ public final class MainWindow {
         if (sender != null && !sender.isRunning() && senderDoneUs < 0) {
             senderDoneUs = now;
             if (receiver == null) {
+                // Поток отправки завершён, счётчик окончательный
                 summary.setText(sentText());
+                boolean manual = stopRequested;
                 stopAll();
-                status.setText("Отправка завершена");
+                status.setText(manual ? "Отправка остановлена" : "Отправка завершена");
                 return;
             }
         }
@@ -266,9 +295,10 @@ public final class MainWindow {
         }
         boolean finReceived = s != null && s.finished();
         if (finReceived || now - senderDoneUs > FIN_WAIT_US) {
+            boolean manual = stopRequested;
             stopAll();
-            status.setText(finReceived ? "Локальный тест завершён"
-                    : "Локальный тест завершён (пакет FIN не получен)");
+            String result = manual ? "Локальный тест остановлен" : "Локальный тест завершён";
+            status.setText(finReceived ? result : result + " (пакет FIN не получен)");
         }
     }
 
@@ -316,6 +346,7 @@ public final class MainWindow {
             receiver = null;
         }
         localRun = false;
+        stopRequested = false;
         senderDoneUs = -1;
         timer.stop();
         setRunning(false);

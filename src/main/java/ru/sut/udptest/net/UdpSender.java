@@ -30,7 +30,12 @@ public final class UdpSender implements Runnable {
     private final Consumer<Throwable> onError;
     private final int sessionId = RANDOM.nextInt();
     private final AtomicLong sent = new AtomicLong();
+
+    /** Флаг запроса остановки: цикл отправки проверяет его перед каждым пакетом. */
     private volatile boolean running = true;
+    /** Становится true, когда поток полностью завершил работу (включая отправку FIN). */
+    private volatile boolean finished;
+    private volatile Thread worker;
 
     public UdpSender(TestConfig config, LongSupplier clockUs, Consumer<Throwable> onError) {
         this.config = Objects.requireNonNull(config, "config");
@@ -40,6 +45,7 @@ public final class UdpSender implements Runnable {
 
     @Override
     public void run() {
+        worker = Thread.currentThread();
         try (DatagramSocket socket = new DatagramSocket()) {
             InetAddress address = InetAddress.getByName(config.host());
             byte[] buf = new byte[config.packetSize()];
@@ -59,6 +65,7 @@ public final class UdpSender implements Runnable {
             onError.accept(e);
         } finally {
             running = false;
+            finished = true;
         }
     }
 
@@ -93,8 +100,17 @@ public final class UdpSender implements Runnable {
         }
     }
 
-    public void stop()          { running = false; }
-    public boolean isRunning()  { return running; }
+    /** Просит поток остановиться и будит его, если он ждёт следующего пакета. */
+    public void stop() {
+        running = false;
+        Thread t = worker;
+        if (t != null) {
+            LockSupport.unpark(t);
+        }
+    }
+
+    /** true, пока поток отправки не завершился полностью. */
+    public boolean isRunning()  { return !finished; }
     public long getSentCount()  { return sent.get(); }
     public int getSessionId()   { return sessionId; }
 }

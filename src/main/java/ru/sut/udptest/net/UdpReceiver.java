@@ -2,8 +2,8 @@ package ru.sut.udptest.net;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import ru.sut.udptest.protocol.TestPacket;
 import ru.sut.udptest.config.TestConfig;
+import ru.sut.udptest.protocol.TestPacket;
 
 import java.io.IOException;
 import java.net.BindException;
@@ -25,6 +25,7 @@ public final class UdpReceiver implements Runnable {
     private static final int MAX_DATAGRAM = 65_535;
     private static final int TIMEOUT_MS = 200;
     private static final int SOCKET_BUFFER = 4 * 1024 * 1024;
+    private static final long DROP_LOG_PERIOD_NS = 1_000_000_000L;
 
     private final int port;
     private final PacketListener listener;
@@ -33,6 +34,7 @@ public final class UdpReceiver implements Runnable {
 
     private final CountDownLatch ready = new CountDownLatch(1);
     private final AtomicLong dropped = new AtomicLong();
+    private final AtomicLong received = new AtomicLong();
     private volatile boolean running = true;
     private volatile boolean bound;
     private volatile int localPort = -1;
@@ -58,7 +60,8 @@ public final class UdpReceiver implements Runnable {
             ready.countDown();
             log.info("Приём запущен на порту {}", localPort);
             receiveLoop(socket);
-            log.info("Приём остановлен, отброшено пакетов: {}", dropped.get());
+            log.info("Приём остановлен, принято: {}, отброшено: {}",
+                    received.get(), dropped.get());
         } catch (BindException e) {
             log.error("Порт {} занят", port, e);
             onError.accept(new IOException("Порт " + port + " занят", e));
@@ -76,18 +79,37 @@ public final class UdpReceiver implements Runnable {
     private void receiveLoop(DatagramSocket socket) throws IOException {
         byte[] buf = new byte[MAX_DATAGRAM];
         DatagramPacket dp = new DatagramPacket(buf, buf.length);
+        long nextLogNs = System.nanoTime() + DROP_LOG_PERIOD_NS;
+        long loggedDrops = 0;
         while (running) {
             dp.setLength(buf.length);
+            boolean got = true;
             try {
                 socket.receive(dp);
             } catch (SocketTimeoutException e) {
-                continue;
+                got = false;
             }
-            long recvTimeUs = clockUs.getAsLong();
-            TestPacket.decode(buf, dp.getOffset(), dp.getLength())
-                    .ifPresentOrElse(
-                            p -> listener.onPacket(p, dp.getLength(), recvTimeUs),
-                            dropped::incrementAndGet);
+            if (got) {
+                long recvTimeUs = clockUs.getAsLong();
+                long n = received.incrementAndGet();
+                if (n <= 3 || n % 1000 == 0) {
+                    log.debug("Датаграмма #{}: {} байт от {}:{}",
+                            n, dp.getLength(), dp.getAddress(), dp.getPort());
+                }
+                TestPacket.decode(buf, dp.getOffset(), dp.getLength())
+                        .ifPresentOrElse(
+                                p -> listener.onPacket(p, dp.getLength(), recvTimeUs),
+                                dropped::incrementAndGet);
+            }
+            long nowNs = System.nanoTime();
+            if (nowNs - nextLogNs >= 0) {
+                long d = dropped.get();
+                if (d > loggedDrops) {
+                    log.warn("Отброшено некорректных датаграмм за секунду: {}", d - loggedDrops);
+                    loggedDrops = d;
+                }
+                nextLogNs = nowNs + DROP_LOG_PERIOD_NS;
+            }
         }
     }
 
@@ -95,8 +117,9 @@ public final class UdpReceiver implements Runnable {
         return ready.await(timeout.toMillis(), TimeUnit.MILLISECONDS) && bound;
     }
 
-    public void stop()            { running = false; }
-    public boolean isRunning()    { return running; }
-    public int getLocalPort()     { return localPort; }
-    public long getDroppedCount() { return dropped.get(); }
+    public void stop()             { running = false; }
+    public boolean isRunning()     { return running; }
+    public int getLocalPort()      { return localPort; }
+    public long getDroppedCount()  { return dropped.get(); }
+    public long getReceivedCount() { return received.get(); }
 }

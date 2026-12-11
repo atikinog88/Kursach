@@ -21,6 +21,7 @@ public final class MainWindow {
 
     private static final String LOCAL_HOST = "127.0.0.1";
     private static final long FIN_WAIT_US = 1_000_000;
+    private static final long SESSION_TIMEOUT_US = 3_000_000;
 
     private final Stage stage;
     private final StatsCollector stats = new StatsCollector();
@@ -51,6 +52,12 @@ public final class MainWindow {
     private long senderDoneUs = -1;
     private long chartSession = Long.MIN_VALUE;
     private long chartStartUs;
+
+    private long lastCount;
+    private long lastProgressUs;
+    private long rateSampleUs;
+    private long rateSampleCount;
+    private double packetsPerSec;
 
     public MainWindow(Stage stage) {
         this.stage = stage;
@@ -146,14 +153,11 @@ public final class MainWindow {
             bound = false;
         }
         if (!bound) {
-            // текст ошибки (например, «порт занят») покажет onError
             stopAll();
             return false;
         }
         localRun = true;
         startSender(cfg);
-        status.setText("Локальный тест: порт " + cfg.port()
-                + ", сессия " + Integer.toHexString(sender.getSessionId()));
         return true;
     }
 
@@ -184,7 +188,7 @@ public final class MainWindow {
     private void refresh() {
         long now = MicroClock.nowUs();
 
-        if (sender != null && !sender.isRunning()) {
+        if (sender != null && !sender.isRunning() && senderDoneUs < 0) {
             senderDoneUs = now;
             if (receiver == null) {
                 summary.setText("Отправлено пакетов: " + sender.getSentCount());
@@ -210,20 +214,44 @@ public final class MainWindow {
             clearCharts();
             chartSession = s.sessionId();
             chartStartUs = now;
+            lastCount = s.received();
+            lastProgressUs = now;
+            rateSampleUs = now;
+            rateSampleCount = s.received();
+            packetsPerSec = 0;
         }
+        updateReceiveRate(s.received(), now);
+
         double t = (now - chartStartUs) / 1e6;
         rateChart.addPoint(t, s.currentBps() / 1e6);
         delayChart.addPoint(t, s.lastDelayMs());
         jitterChart.addPoint(t, s.jitterMs());
 
-        String text = describe(s, receiver.getDroppedCount());
+        String text = describe(s, receiver.getDroppedCount(), packetsPerSec);
         if (sender != null) {
             text = "Отправлено: " + sender.getSentCount() + "\n" + text;
         }
         summary.setText(text);
+
+        boolean timedOut = !s.finished() && now - lastProgressUs > SESSION_TIMEOUT_US;
+        String state = s.finished() ? " (завершена)"
+                : timedOut ? " (завершена по тайм-ауту, пакет FIN не получен)" : "";
         status.setText((localRun ? "Локальный тест" : "Приём") + ", сессия "
-                + Integer.toHexString(s.sessionId()) + (s.finished() ? " (завершена)" : ""));
+                + Integer.toHexString(s.sessionId()) + state);
         finishLocalIfDone(s, now);
+    }
+
+    private void updateReceiveRate(long received, long now) {
+        if (received != lastCount) {
+            lastCount = received;
+            lastProgressUs = now;
+        }
+        long dt = now - rateSampleUs;
+        if (dt > 0) {
+            packetsPerSec = (received - rateSampleCount) * 1e6 / dt;
+            rateSampleUs = now;
+            rateSampleCount = received;
+        }
     }
 
     private void finishLocalIfDone(StatsSnapshot s, long now) {
@@ -238,20 +266,30 @@ public final class MainWindow {
         }
     }
 
-    private static String describe(StatsSnapshot s, long dropped) {
+    private static String describe(StatsSnapshot s, long dropped, double pps) {
         return String.join("\n",
                 "Принято: " + s.received(),
+                "Скорость приёма: " + String.format("%.0f пакетов/с", pps),
                 "Ожидалось: " + s.expected(),
-                "Потеряно: " + s.lost() + " (" + Format.percent(s.lossPercent()) + ")",
+                "Потеряно: " + s.lost() + " (" + String.format("%.2f %%", s.lossPercent()) + ")",
                 "Вне порядка: " + s.outOfOrder(),
                 "Дубликаты: " + s.duplicates(),
-                "Отброшено: " + (s.late() + s.rejected() + dropped),
-                "Задержка мин.: " + Format.millis(s.minDelayMs()),
-                "Задержка ср.: " + Format.millis(s.avgDelayMs()),
-                "Задержка макс.: " + Format.millis(s.maxDelayMs()),
-                "Джиттер: " + Format.millis(s.jitterMs()),
-                "Скорость текущая: " + Format.bitrate(s.currentBps()),
-                "Скорость средняя: " + Format.bitrate(s.averageBps()));
+                "Опоздавшие: " + s.late(),
+                "Некорректные: " + (s.rejected() + dropped),
+                "Задержка мин.: " + ms(s.minDelayMs()),
+                "Задержка ср.: " + ms(s.avgDelayMs()),
+                "Задержка макс.: " + ms(s.maxDelayMs()),
+                "Джиттер: " + ms(s.jitterMs()),
+                "Скорость текущая: " + mbps(s.currentBps()),
+                "Скорость средняя: " + mbps(s.averageBps()));
+    }
+
+    private static String ms(double v) {
+        return String.format("%.3f мс", v);
+    }
+
+    private static String mbps(double bps) {
+        return String.format("%.2f Мбит/с", bps / 1e6);
     }
 
     private void onError(Throwable e) {

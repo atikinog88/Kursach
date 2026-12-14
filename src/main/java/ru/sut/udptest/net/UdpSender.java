@@ -31,9 +31,7 @@ public final class UdpSender implements Runnable {
     private final int sessionId = RANDOM.nextInt();
     private final AtomicLong sent = new AtomicLong();
 
-    /** Флаг запроса остановки: цикл отправки проверяет его перед каждым пакетом. */
     private volatile boolean running = true;
-    /** Становится true, когда поток полностью завершил работу (включая отправку FIN). */
     private volatile boolean finished;
     private volatile Thread worker;
 
@@ -100,7 +98,6 @@ public final class UdpSender implements Runnable {
         }
     }
 
-    /** Просит поток остановиться и будит его, если он ждёт следующего пакета. */
     public void stop() {
         running = false;
         Thread t = worker;
@@ -109,7 +106,6 @@ public final class UdpSender implements Runnable {
         }
     }
 
-    /** true, пока поток отправки не завершился полностью. */
     public boolean isRunning()  { return !finished; }
     public long getSentCount()  { return sent.get(); }
     public int getSessionId()   { return sessionId; }

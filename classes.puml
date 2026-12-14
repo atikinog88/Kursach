@@ -1,0 +1,35 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Arial
+title Общий алгоритм работы приложения
+start
+:Запуск (Launcher → Main);
+:Открыть главное окно MainWindow;
+repeat
+  :Выбрать режим и ввести параметры\n(адрес, порт, размер, частота, количество);
+  :Нажать «Старт»;
+  if (параметры корректны?) then (нет)
+    :Показать сообщение об ошибке;
+  else (да)
+    if (режим?) then (Локальный тест)
+      :Запустить UdpReceiver на 127.0.0.1;
+      :Дождаться открытия сокета\n(CountDownLatch);
+      :Запустить UdpSender;
+    elseif () then (Отправитель)
+      :Запустить UdpSender;
+    else (Получатель)
+      :Запустить UdpReceiver;
+    endif
+    :Запустить таймер обновления (500 мс);
+    repeat
+      :Получить снимок StatsSnapshot\nиз StatsCollector;
+      :Обновить графики скорости,\nзадержки и джиттера;
+      :Обновить сводку и строку состояния;
+    repeat while (FIN получен, тайм-аут\nили нажат «Стоп»?) is (нет) not (да)
+    :Остановить потоки и таймер (stopAll);
+    :Показать итоговую статистику;
+  endif
+repeat while (новый тест?) is (да) not (нет)
+:Закрыть окно;
+stop
+@enduml

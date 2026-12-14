@@ -44,9 +44,11 @@ test {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
 tasks.withType(Javadoc).configureEach {
     options.encoding = 'UTF-8'
 }
+
 runtime {
     options = ['--strip-debug', '--compress', '2', '--no-header-files', '--no-man-pages']
     modules = ['java.base', 'java.desktop', 'java.logging', 'java.management',
@@ -56,4 +58,21 @@ runtime {
         skipInstaller = true
         jvmArgs = ['-Dfile.encoding=UTF-8']
     }
+}
+
+jar {
+    archiveBaseName = 'udp-test'
+    archiveVersion = '1.0'
+    manifest {
+        attributes(
+                'Main-Class': 'ru.sut.udptest.Launcher',
+                'Multi-Release': 'true'
+        )
+    }
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+    exclude 'module-info.class', 'META-INF/versions/*/module-info.class'
 }

@@ -18,6 +18,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
+/**
+ * Принимает тестовые пакеты в отдельном потоке. Корректные пакеты
+ * передаются слушателю, некорректные учитываются только счётчиком.
+ */
 public final class UdpReceiver implements Runnable {
 
     private static final Logger log = LogManager.getLogger(UdpReceiver.class);
@@ -39,6 +43,13 @@ public final class UdpReceiver implements Runnable {
     private volatile boolean bound;
     private volatile int localPort = -1;
 
+    /**
+     * Создаёт получатель.
+     * @param port порт приёма; 0 означает любой свободный
+     * @param listener получатель корректных пакетов
+     * @param onError обработчик ошибок сокета
+     * @param clockUs источник времени, мкс
+     */
     public UdpReceiver(int port, PacketListener listener,
                        Consumer<Throwable> onError, LongSupplier clockUs) {
         if (port < 0 || port > 65_535) {
@@ -113,13 +124,38 @@ public final class UdpReceiver implements Runnable {
         }
     }
 
+    /**
+     * Ждёт открытия сокета.
+     * @param timeout максимальное время ожидания
+     * @return true, если порт открыт
+     * @throws InterruptedException если ожидание прервано
+     */
     public boolean awaitBound(Duration timeout) throws InterruptedException {
         return ready.await(timeout.toMillis(), TimeUnit.MILLISECONDS) && bound;
     }
 
+    /**
+     * Останавливает приём не позднее чем через 200 мс.
+     */
     public void stop()             { running = false; }
+    /**
+     * Проверяет, работает ли приём.
+     * @return true, пока поток приёма работает
+     */
     public boolean isRunning()     { return running; }
+    /**
+     * Возвращает фактический порт.
+     * @return номер порта или −1 до открытия сокета
+     */
     public int getLocalPort()      { return localPort; }
+    /**
+     * Возвращает число отброшенных датаграмм.
+     * @return число датаграмм, не прошедших проверку формата
+     */
     public long getDroppedCount()  { return dropped.get(); }
+    /**
+     * Возвращает число принятых датаграмм.
+     * @return число датаграмм
+     */
     public long getReceivedCount() { return received.get(); }
 }

@@ -3,11 +3,25 @@ import ru.sut.udptest.protocol.TestPacket;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.stream.IntStream;
 
+/**
+ * Вычисляет потери, задержку, джиттер (RFC 3550) и скорость по пакетам
+ * текущей сессии. Методы потокобезопасны.
+ */
 public final class StatsCollector {
 
+    /**
+     * Окно поиска дубликатов, пакетов.
+     */
     public static final int DUP_WINDOW = 1024;
+    /**
+     * Максимальный допустимый номер пакета.
+     */
     public static final long MAX_SEQ = 1_000_000_000_000L;
+    /**
+     * Окно расчёта текущей скорости, мкс.
+     */
     public static final long RATE_WINDOW_US = 500_000;
 
     private static final long BUCKET_US = 50_000;
@@ -19,6 +33,8 @@ public final class StatsCollector {
     private final long[] bucketBytes = new long[SLOTS];
 
     private boolean hasSession;
+    private boolean hasPrev;
+    private int prevSessionId;
     private int sessionId;
     private long maxSeq;
     private long finTotal;
@@ -26,12 +42,19 @@ public final class StatsCollector {
     private double lastDelayUs, minDelayUs, maxDelayUs, delaySumUs, jitterUs;
     private long firstRecvUs, lastRecvUs;
 
+    /**
+     * Создаёт пустую статистику.
+     */
     public StatsCollector() {
         reset();
     }
 
+    /**
+     * Сбрасывает статистику и сведения о сессиях.
+     */
     public synchronized void reset() {
         hasSession = false;
+        hasPrev = false;
         clearCounters();
     }
 
@@ -48,25 +71,46 @@ public final class StatsCollector {
         firstRecvUs = lastRecvUs = 0;
     }
 
+    /**
+     * Учитывает принятый пакет. DATA новой сессии начинает её заново. Пакеты
+     * предыдущей сессии, FIN чужой сессии и FIN с неверным числом пакетов отбрасываются.
+     * @param p пакет
+     * @param length размер датаграммы, байт
+     * @param recvUs время приёма, мкс
+     */
     public synchronized void onPacket(TestPacket p, int length, long recvUs) {
         if (p == null || length < TestPacket.HEADER_SIZE) {
             return;
         }
+        if (hasPrev && p.sessionId() == prevSessionId) {
+            rejected++;
+            return;
+        }
         if (!hasSession || p.sessionId() != sessionId) {
+            if (p.isFin()) {
+                rejected++;
+                return;
+            }
+            if (hasSession) {
+                prevSessionId = sessionId;
+                hasPrev = true;
+            }
             clearCounters();
             hasSession = true;
             sessionId = p.sessionId();
         }
         if (p.isFin()) {
-            if (p.totalSent() < 0 || p.totalSent() > MAX_SEQ + 1) {
+            long total = p.totalSent();
+            if (total < maxSeq + 1 || total > MAX_SEQ + 1
+                    || (finTotal >= 0 && total != finTotal)) {
                 rejected++;
                 return;
             }
-            finTotal = p.totalSent();
+            finTotal = total;
             return;
         }
         long seq = p.seq();
-        if (seq < 0 || seq > MAX_SEQ) {
+        if (seq < 0 || seq > MAX_SEQ || (finTotal >= 0 && seq >= finTotal)) {
             rejected++;
             return;
         }
@@ -136,15 +180,17 @@ public final class StatsCollector {
 
     private long bytesInRateWindow(long nowUs) {
         long current = Math.floorDiv(nowUs, BUCKET_US);
-        long sum = 0;
-        for (int i = 0; i < SLOTS; i++) {
-            if (bucketId[i] >= current - BUCKETS && bucketId[i] < current) {
-                sum += bucketBytes[i];
-            }
-        }
-        return sum;
+        return IntStream.range(0, SLOTS)
+                .filter(i -> bucketId[i] >= current - BUCKETS && bucketId[i] < current)
+                .mapToLong(i -> bucketBytes[i])
+                .sum();
     }
 
+    /**
+     * Возвращает текущие показатели.
+     * @param nowUs текущее время, мкс
+     * @return снимок или null, если пакетов ещё не было
+     */
     public synchronized StatsSnapshot snapshot(long nowUs) {
         if (!hasSession) {
             return null;

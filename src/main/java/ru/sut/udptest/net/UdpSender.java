@@ -16,6 +16,10 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
+/**
+ * Отправляет заданное число тестовых пакетов с заданной частотой,
+ * затем трижды пакет FIN с общим числом отправленных пакетов.
+ */
 public final class UdpSender implements Runnable {
 
     private static final Logger log = LogManager.getLogger(UdpSender.class);
@@ -24,6 +28,7 @@ public final class UdpSender implements Runnable {
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     private static final long PARK_THRESHOLD_NS = 1_000_000L;
     private static final long PARK_MARGIN_NS = 500_000L;
+    private static final int FIN_REPEATS = 3;
 
     private final TestConfig config;
     private final LongSupplier clockUs;
@@ -35,6 +40,12 @@ public final class UdpSender implements Runnable {
     private volatile boolean finished;
     private volatile Thread worker;
 
+    /**
+     * Создаёт отправитель.
+     * @param config параметры теста
+     * @param clockUs источник времени, мкс
+     * @param onError обработчик ошибок сокета
+     */
     public UdpSender(TestConfig config, LongSupplier clockUs, Consumer<Throwable> onError) {
         this.config = Objects.requireNonNull(config, "config");
         this.clockUs = Objects.requireNonNull(clockUs, "clockUs");
@@ -56,7 +67,9 @@ public final class UdpSender implements Runnable {
 
             TestPacket.fin(sessionId, count, clockUs.getAsLong(), count).encode(buf);
             dp.setLength(TestPacket.HEADER_SIZE);
-            socket.send(dp);
+            for (int i = 0; i < FIN_REPEATS; i++) {
+                socket.send(dp);
+            }
             log.info("Отправка завершена, отправлено пакетов: {}", count);
         } catch (IOException | RuntimeException e) {
             log.error("Ошибка в потоке отправки", e);
@@ -98,6 +111,9 @@ public final class UdpSender implements Runnable {
         }
     }
 
+    /**
+     * Останавливает отправку досрочно. Пакет FIN всё равно отправляется.
+     */
     public void stop() {
         running = false;
         Thread t = worker;
@@ -106,7 +122,19 @@ public final class UdpSender implements Runnable {
         }
     }
 
+    /**
+     * Проверяет, работает ли поток отправки.
+     * @return true до завершения потока
+     */
     public boolean isRunning()  { return !finished; }
+    /**
+     * Возвращает число отправленных пакетов DATA.
+     * @return число пакетов
+     */
     public long getSentCount()  { return sent.get(); }
+    /**
+     * Возвращает идентификатор сессии.
+     * @return случайный идентификатор
+     */
     public int getSessionId()   { return sessionId; }
 }

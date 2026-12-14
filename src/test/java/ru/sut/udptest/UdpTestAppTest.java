@@ -66,4 +66,76 @@ class UdpTestAppTest {
         assertThrows(IllegalArgumentException.class,
                 () -> TestConfig.parse("127.0.0.1", "5000", "1400", "1000", "abc"));
     }
+
+    private static TestPacket fin(long total) {
+        return TestPacket.fin(SESSION, total, 0, total);
+    }
+
+    @Test
+    void finOfUnknownSessionIgnored() {
+        StatsCollector c = new StatsCollector();
+        c.onPacket(data(0, 0), 1400, 1_000);
+        c.onPacket(TestPacket.fin(99, 5, 0, 5), 33, 2_000);
+        StatsSnapshot s = c.snapshot(2_000);
+        assertEquals(SESSION, s.sessionId());
+        assertEquals(1, s.received());
+        assertFalse(s.finished());
+    }
+
+    @Test
+    void finWithoutDataDoesNotStartSession() {
+        StatsCollector c = new StatsCollector();
+        c.onPacket(fin(10), 33, 1_000);
+        assertNull(c.snapshot(1_000));
+    }
+
+    @Test
+    void staleSessionDoesNotResetNewOne() {
+        StatsCollector c = new StatsCollector();
+        c.onPacket(data(0, 0), 1400, 1_000);
+        c.onPacket(TestPacket.data(43, 0, 0), 1400, 2_000);
+        c.onPacket(data(1, 0), 1400, 3_000);
+        StatsSnapshot s = c.snapshot(3_000);
+        assertEquals(43, s.sessionId());
+        assertEquals(1, s.received());
+        assertEquals(1, s.rejected());
+    }
+
+    @Test
+    void finSmallerThanReceivedRejected() {
+        StatsCollector c = new StatsCollector();
+        for (int i = 0; i < 5; i++) {
+            c.onPacket(data(i, i * 1_000L), 1400, i * 1_000L + 500);
+        }
+        c.onPacket(fin(3), 33, 6_000);
+        StatsSnapshot s = c.snapshot(6_000);
+        assertFalse(s.finished());
+        assertEquals(1, s.rejected());
+        assertEquals(5, s.expected());
+    }
+
+    @Test
+    void repeatedFinAndDataAfterFinHandled() {
+        StatsCollector c = new StatsCollector();
+        c.onPacket(data(0, 0), 1400, 1_000);
+        c.onPacket(fin(2), 33, 2_000);
+        c.onPacket(fin(2), 33, 2_001);
+        c.onPacket(fin(7), 33, 2_002);
+        c.onPacket(data(5, 0), 1400, 2_003);
+        StatsSnapshot s = c.snapshot(3_000);
+        assertTrue(s.finished());
+        assertEquals(2, s.expected());
+        assertEquals(1, s.lost());
+        assertEquals(2, s.rejected());
+    }
+
+    @Test
+    void decodeRejectsBadHeaders() {
+        byte[] buf = new byte[64];
+        int len = new TestPacket(TestPacket.TYPE_FIN, SESSION, 3, 0, 5).encode(buf);
+        assertTrue(TestPacket.decode(buf, len).isEmpty());
+        len = new TestPacket(TestPacket.TYPE_DATA, SESSION, -1, 0, 0).encode(buf);
+        assertTrue(TestPacket.decode(buf, len).isEmpty());
+        assertTrue(TestPacket.decode(buf, Integer.MAX_VALUE, 33).isEmpty());
+    }
 }

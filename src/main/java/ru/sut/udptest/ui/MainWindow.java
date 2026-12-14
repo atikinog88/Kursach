@@ -17,6 +17,12 @@ import ru.sut.udptest.protocol.MicroClock;
 import ru.sut.udptest.stats.StatsCollector;
 import ru.sut.udptest.stats.StatsSnapshot;
 
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/**
+ * Главное окно: форма параметров, графики и сводка.
+ */
 public final class MainWindow {
 
     private static final String LOCAL_HOST = "127.0.0.1";
@@ -65,6 +71,10 @@ public final class MainWindow {
     private long rateSampleCount;
     private double packetsPerSec;
 
+    /**
+     * Строит окно.
+     * @param stage окно JavaFX
+     */
     public MainWindow(Stage stage) {
         this.stage = stage;
         timer.setCycleCount(Animation.INDEFINITE);
@@ -97,6 +107,9 @@ public final class MainWindow {
         stage.setOnCloseRequest(e -> stopAll());
     }
 
+    /**
+     * Показывает окно.
+     */
     public void show() {
         stage.show();
     }
@@ -303,7 +316,7 @@ public final class MainWindow {
     }
 
     private static String describe(StatsSnapshot s, long dropped, double pps) {
-        return String.join("\n",
+        return Stream.of(
                 "Принято: " + s.received(),
                 "Скорость приёма: " + String.format("%.0f пакетов/с", pps),
                 "Ожидалось: " + s.expected(),
@@ -317,7 +330,8 @@ public final class MainWindow {
                 "Задержка макс.: " + ms(s.maxDelayMs()),
                 "Джиттер: " + ms(s.jitterMs()),
                 "Скорость текущая: " + mbps(s.currentBps()),
-                "Скорость средняя: " + mbps(s.averageBps()));
+                "Скорость средняя: " + mbps(s.averageBps()))
+                .collect(Collectors.joining("\n"));
     }
 
     private static String ms(double v) {
@@ -353,9 +367,7 @@ public final class MainWindow {
     }
 
     private void clearCharts() {
-        rateChart.clear();
-        delayChart.clear();
-        jitterChart.clear();
+        Stream.of(rateChart, delayChart, jitterChart).forEach(ChartView::clear);
         chartSession = Long.MIN_VALUE;
     }
 
